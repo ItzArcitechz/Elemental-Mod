@@ -16,6 +16,12 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.Registry;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -41,6 +47,9 @@ public class ElementalMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id("element_point"));
+        Item point = Registry.register(BuiltInRegistries.ITEM, key, new ElementPointItem(new Item.Properties().setId(key)));
+        ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.OP_BLOCKS).register(entries -> entries.accept(point));
         DATA = AttachmentRegistry.create(id("data"), b -> b.persistent(Data.CODEC).copyOnDeath());
         PayloadTypeRegistry.playS2C().register(Net.Wheel.TYPE, Net.Wheel.CODEC);
         PayloadTypeRegistry.playC2S().register(Net.Click.TYPE, Net.Click.CODEC);
@@ -106,7 +115,7 @@ public class ElementalMod implements ModInitializer {
 
     static boolean isWeapon(ItemStack s) {
         Identifier model = s.get(DataComponents.ITEM_MODEL);
-        return model != null && model.getNamespace().equals("elemental");
+        return s.is(Items.NETHERITE_SWORD) && model != null && model.getNamespace().equals("elemental");
     }
 
     static void giveWeapon(ServerPlayer p) {
