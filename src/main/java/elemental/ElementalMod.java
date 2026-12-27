@@ -52,6 +52,7 @@ public class ElementalMod implements ModInitializer {
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.OP_BLOCKS).register(entries -> entries.accept(point));
         DATA = AttachmentRegistry.create(id("data"), b -> b.persistent(Data.CODEC).copyOnDeath());
         PayloadTypeRegistry.playS2C().register(Net.Wheel.TYPE, Net.Wheel.CODEC);
+        PayloadTypeRegistry.playS2C().register(Net.Hud.TYPE, Net.Hud.CODEC);
         PayloadTypeRegistry.playC2S().register(Net.Click.TYPE, Net.Click.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(Net.Click.TYPE,
             (payload, ctx) -> Abilities.click(ctx.player(), payload.left()));

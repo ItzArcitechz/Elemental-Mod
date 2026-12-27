@@ -1,6 +1,7 @@
 package elemental;
 
 import java.util.*;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -81,11 +82,12 @@ public class Abilities {
         Zone z = zone(p, e == Element.LIGHT ? "flash" : "chains", 8, e == Element.LIGHT ? 1 : 4);
         for (LivingEntity t : nearby(p, 8)) {
             z.trapped.add(t);
+            if (e == Element.VOID) t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 3);
             if (e == Element.LIGHT) {
                 effect(t, MobEffects.BLINDNESS, 6, 0);
                 effect(t, MobEffects.GLOWING, 15, 0);
             } else {
-                effect(t, MobEffects.SLOWNESS, 4, 6);
+                if (e == Element.ICE) effect(t, MobEffects.SLOWNESS, 4, 6);
             }
         }
         burst(p, e);
@@ -109,6 +111,9 @@ public class Abilities {
     static void tick(MinecraftServer server) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             ElementalMod.Data d = p.getAttached(ElementalMod.DATA);
+            if (d != null && p.tickCount % 5 == 0)
+                ServerPlayNetworking.send(p, new Net.Hud(d.element(), d.level(),
+                    left(p, "basic"), left(p, "special"), left(p, "ultimate")));
             if (d != null && d.type() == Element.VOID && d.level() >= 2 && p.tickCount % 20 == 0) {
                 // Short and refreshed, so it never cancels a stronger Strength
                 effect(p, MobEffects.STRENGTH, 3, 1);
@@ -126,8 +131,17 @@ public class Abilities {
             if (z.radius > 0 && z.age % 5 == 0) ring(z, e);
             if (z.kind.equals("chains")) {
                 for (LivingEntity t : z.trapped) {
-                    if (!t.isAlive()) continue;
-                    t.setDeltaMovement(0, Math.min(0, t.getDeltaMovement().y), 0);
+                    if (!t.isAlive() || t.level() != z.level) continue;
+                    Vec3 pull = Vec3.ZERO;
+                    if (e == Element.VOID) {
+                        // Drag toward the user, stopping just in front of them
+                        Vec3 gap = z.owner.position().subtract(t.position());
+                        if (gap.length() > 2) pull = gap.normalize().scale(Math.min(0.6, gap.length() - 2));
+                        Vec3 from = z.owner.position().add(0, 1, 0), to = t.position().add(0, 1, 0);
+                        if (z.age % 2 == 0)
+                            for (int i = 0; i <= 20; i++) dust(z.level, from.lerp(to, i / 20.0), i % 2 == 0 ? e.color : e.color2);
+                    }
+                    t.setDeltaMovement(pull.x, e == Element.VOID ? pull.y : Math.min(0, t.getDeltaMovement().y), pull.z);
                     t.hurtMarked = true;
                     for (double y = 0; y < 2; y += 0.4) dust(z.level, t.position().add(0, y, 0), e.color);
                 }
@@ -208,6 +222,12 @@ public class Abilities {
         }
         COOLDOWNS.put(key, now + seconds * 20L);
         return true;
+    }
+
+    // Seconds of cooldown left, 0 when ready
+    private static int left(ServerPlayer p, String move) {
+        long ticks = COOLDOWNS.getOrDefault(p.getUUID() + move, 0L) - p.level().getGameTime();
+        return ticks <= 0 || ticks > 2400 ? 0 : (int) ((ticks + 19) / 20);
     }
 
     private static void tell(ServerPlayer p, String s) { p.displayClientMessage(Component.literal(s), true); }
