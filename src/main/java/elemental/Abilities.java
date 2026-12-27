@@ -13,7 +13,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -57,7 +60,7 @@ public class Abilities {
     }
 
     private static void basic(ServerPlayer p, Element e) {
-        LivingEntity t = target(p, 20);
+        LivingEntity t = target(p, e == Element.VOID ? 512 : 20);
         if (e == Element.LIGHT) {
             if (!ready(p, "basic", 45)) return;
             p.heal(8);
@@ -70,10 +73,20 @@ public class Abilities {
         beam(p, t, e);
         if (e == Element.VOID) {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 5);
-            // One single yank toward the user
+            // One single pull: a yank up close, or straight to the user from far away
             Vec3 gap = p.position().subtract(t.position());
-            Vec3 pull = gap.normalize().scale(Math.min(2.5, gap.length() * 0.22));
-            t.setDeltaMovement(pull.x, pull.y + 0.35, pull.z);
+            if (gap.length() > 12) {
+                Vec3 look = p.getLookAngle();
+                Vec3 flat = new Vec3(look.x, 0, look.z).normalize().scale(1.5);
+                Vec3 to = p.position().add(flat);
+                if (!p.level().noCollision(t, t.getBoundingBox().move(to.subtract(t.position())))) to = p.position();
+                t.stopRiding();
+                t.teleportTo(p.level(), to.x, to.y, to.z, Set.of(), t.getYRot(), t.getXRot(), false);
+                t.setDeltaMovement(Vec3.ZERO);
+            } else {
+                Vec3 pull = gap.normalize().scale(Math.min(2.5, gap.length() * 0.22));
+                t.setDeltaMovement(pull.x, pull.y + 0.35, pull.z);
+            }
             t.hurtMarked = true;
         } else if (e == Element.FLAME) {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 7);
@@ -160,6 +173,8 @@ public class Abilities {
                     for (double y = 0; y < 2; y += 0.4) dust(z.level, t.position().add(0, y, 0), e.color);
                 }
             } else if (z.kind.equals("ring") || z.kind.equals("boost") || z.kind.startsWith("domain")) {
+                z.trapped.removeIf(t -> t.isRemoved());
+                trap(z);
                 barrier(z);
                 if (z.kind.startsWith("domain")) {
                     domain(z, e);
@@ -175,10 +190,16 @@ public class Abilities {
         return z.kind.equals("ring") || z.kind.equals("boost") || z.kind.startsWith("domain");
     }
 
+    // Every mob or player inside the wall is trapped, including late arrivals and rejoins
     private static void trap(Zone z) {
-        for (LivingEntity t : nearby(z.owner, z.radius)) {
-            z.trapped.add(t);
-            z.inside.put(t.getUUID(), t.position());
+        for (LivingEntity t : z.level.getEntitiesOfClass(LivingEntity.class,
+                AABB.ofSize(z.center, z.radius * 2, z.radius * 2, z.radius * 2),
+                t -> t != z.owner && t.isAlive() && !t.isSpectator() && !(t instanceof ArmorStand))) {
+            double dx = t.getX() - z.center.x, dz = t.getZ() - z.center.z;
+            if (dx * dx + dz * dz <= z.radius * z.radius && !z.trapped.contains(t)) {
+                z.trapped.add(t);
+                z.inside.put(t.getUUID(), t.position());
+            }
         }
     }
 
@@ -207,7 +228,7 @@ public class Abilities {
     // Splash of Harming II (6 hearts) that only hits the trapped enemies
     private static void splash(Zone z) {
         for (LivingEntity t : z.trapped) {
-            if (!t.isAlive() || t.level() != z.level) continue;
+            if (!t.isAlive() || t.level() != z.level || z.owner.isAlliedTo(t)) continue;
             z.level.levelEvent(2007, t.blockPosition(), 0xA9656A);
             t.hurtServer(z.level, z.level.damageSources().indirectMagic(z.owner, z.owner), 12);
             if (z.kind.equals("ring") || z.kind.equals("boost")) t.setRemainingFireTicks(100);
@@ -223,7 +244,7 @@ public class Abilities {
 
     private static void domain(Zone z, Element e) {
         for (LivingEntity t : z.trapped) {
-            if (!t.isAlive() || t.level() != z.level) continue;
+            if (!t.isAlive() || t.level() != z.level || z.owner.isAlliedTo(t)) continue;
             if (z.age % 20 == 0) {
                 effect(t, MobEffects.SLOWNESS, 2, 1);
                 effect(t, MobEffects.WEAKNESS, 2, 0);
@@ -257,6 +278,8 @@ public class Abilities {
     }
 
     static void reset(ServerPlayer p) {
+        for (Zone z : ZONES)
+            if (z.owner == p && walled(z)) show(z, 0);
         ZONES.removeIf(z -> z.owner == p);
         modify(p, false, 0);
     }
@@ -298,7 +321,8 @@ public class Abilities {
     private static LivingEntity target(ServerPlayer p, double range) {
         Vec3 eye = p.getEyePosition(), look = p.getLookAngle();
         return nearby(p, range).stream()
-            .filter(t -> t.getBoundingBox().inflate(0.5).clip(eye, eye.add(look.scale(range))).isPresent() && p.hasLineOfSight(t))
+            .filter(t -> t.getBoundingBox().inflate(0.5).clip(eye, eye.add(look.scale(range))).isPresent() && p.level().clip(new ClipContext(eye, t.getBoundingBox().getCenter(),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS)
             .min(Comparator.comparingDouble(p::distanceTo)).orElse(null);
     }
 
