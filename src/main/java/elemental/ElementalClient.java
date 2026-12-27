@@ -18,7 +18,9 @@ public class ElementalClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(Net.Wheel.TYPE,
             (payload, ctx) -> pending = Element.valueOf(payload.element()));
         ClientPlayNetworking.registerGlobalReceiver(Net.Hud.TYPE, (payload, ctx) -> hud = payload);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> hud = null);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { hud = null; Effects.clear(); });
+        ClientPlayNetworking.registerGlobalReceiver(Net.Field.TYPE, (payload, ctx) -> Effects.add(payload));
+        ClientTickEvents.END_CLIENT_TICK.register(Effects::tick);
         HudElementRegistry.addLast(ElementalMod.id("moves"), (g, delta) -> {
             if (hud != null) drawMoves(g);
         });
@@ -43,7 +45,7 @@ public class ElementalClient implements ClientModInitializer {
         if (mc.options.hideGui) return;
         Element e = Element.valueOf(hud.element());
         String[] names = switch (e) {
-            case VOID -> new String[] {"Blind (2x use)", "Chains (sneak+use)", "Domain (sneak+hit)"};
+            case VOID -> new String[] {"Chains (2x use)", "Blind (sneak+use)", "Endless Void (sneak+hit)"};
             case FLAME -> new String[] {"Fire Beam (2x use)", "Fire Wall (sneak+use)", "Inferno (sneak+hit)"};
             case ICE -> new String[] {"Freeze Beam (2x use)", "Ice Chains (sneak+use)", "Blizzard (sneak+hit)"};
             case LIGHT -> new String[] {"Heal (2x use)", "Flash (sneak+use)", "Judgment (sneak+hit)"};

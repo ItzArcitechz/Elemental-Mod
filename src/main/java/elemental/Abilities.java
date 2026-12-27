@@ -9,7 +9,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -22,6 +25,7 @@ public class Abilities {
     private static class Zone {
         String kind; ServerPlayer owner; ServerLevel level; Vec3 center; double radius; int age, life;
         List<LivingEntity> trapped = new ArrayList<>();
+        Map<UUID, Vec3> inside = new HashMap<>(); // last spot inside the barrier
     }
 
     private static final List<Zone> ZONES = new ArrayList<>();
@@ -62,11 +66,15 @@ public class Abilities {
             return;
         }
         if (t == null) { tell(p, "No target"); return; }
-        if (!ready(p, "basic", 60)) return;
+        if (!ready(p, "basic", e == Element.VOID ? 20 : 60)) return;
         beam(p, t, e);
         if (e == Element.VOID) {
-            effect(t, MobEffects.BLINDNESS, 40, 0);
-            effect(p, MobEffects.STRENGTH, 29, 2);
+            t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 5);
+            // One single yank toward the user
+            Vec3 gap = p.position().subtract(t.position());
+            Vec3 pull = gap.normalize().scale(Math.min(2.5, gap.length() * 0.22));
+            t.setDeltaMovement(pull.x, pull.y + 0.35, pull.z);
+            t.hurtMarked = true;
         } else if (e == Element.FLAME) {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 7);
             t.setRemainingFireTicks(100);
@@ -78,16 +86,25 @@ public class Abilities {
     }
 
     private static void special(ServerPlayer p, Element e) {
-        if (e == Element.FLAME) { zone(p, "ring", 5, 45); return; }
+        if (e == Element.FLAME) { trap(zone(p, "ring", 5, 45)); return; }
+        if (e == Element.VOID) {
+            effect(p, MobEffects.STRENGTH, 29, 2);
+            Zone blind = zone(p, "blind", 0, 40);
+            for (LivingEntity t : nearby(p, 8)) {
+                effect(t, MobEffects.BLINDNESS, 40, 0);
+                blind.trapped.add(t);
+            }
+            burst(p, e);
+            return;
+        }
         Zone z = zone(p, e == Element.LIGHT ? "flash" : "chains", 8, e == Element.LIGHT ? 1 : 4);
         for (LivingEntity t : nearby(p, 8)) {
             z.trapped.add(t);
-            if (e == Element.VOID) t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 3);
             if (e == Element.LIGHT) {
                 effect(t, MobEffects.BLINDNESS, 6, 0);
                 effect(t, MobEffects.GLOWING, 15, 0);
             } else {
-                if (e == Element.ICE) effect(t, MobEffects.SLOWNESS, 4, 6);
+                effect(t, MobEffects.SLOWNESS, 4, 6);
             }
         }
         burst(p, e);
@@ -95,14 +112,15 @@ public class Abilities {
 
     private static void ultimate(ServerPlayer p, Element e) {
         if (e == Element.FLAME) {
-            zone(p, "boost", 0, 30);
+            trap(zone(p, "boost", 8, 30));
             effect(p, MobEffects.STRENGTH, 30, 2);
             effect(p, MobEffects.SPEED, 30, 2);
             modify(p, true, 3);
             return;
         }
         Zone z = zone(p, "domain_" + e.name(), 8, 45);
-        z.trapped.addAll(nearby(p, 8));
+        trap(z);
+        if (e == Element.VOID) tell(p, "Endless Void!");
         effect(p, MobEffects.STRENGTH, 45, 2);
         effect(p, MobEffects.SPEED, 45, 2);
         modify(p, true, 0);
@@ -124,56 +142,97 @@ public class Abilities {
             z.age++;
             if (z.age > z.life || !z.owner.isAlive() || z.owner.hasDisconnected() || z.owner.level() != z.level) {
                 if (z.kind.startsWith("domain") || z.kind.equals("boost")) modify(z.owner, false, 0);
+                if (walled(z)) show(z, 0);
                 it.remove();
                 continue;
             }
             Element e = z.owner.getAttached(ElementalMod.DATA).type();
-            if (z.radius > 0 && z.age % 5 == 0) ring(z, e);
+            if (z.radius > 0 && !walled(z) && z.age % 5 == 0) ring(z, e);
+            if (walled(z) && z.age % 20 == 1) show(z, z.life - z.age);
+            if (z.kind.equals("blind") && z.age % 500 == 1) splash(z);
+            if (z.kind.equals("ring") && z.age % 500 == 20) splash(z);
+            if ((z.kind.equals("boost") || z.kind.startsWith("domain")) && z.age % 400 == 20) splash(z);
             if (z.kind.equals("chains")) {
                 for (LivingEntity t : z.trapped) {
                     if (!t.isAlive() || t.level() != z.level) continue;
-                    Vec3 pull = Vec3.ZERO;
-                    if (e == Element.VOID) {
-                        // Drag toward the user, stopping just in front of them
-                        Vec3 gap = z.owner.position().subtract(t.position());
-                        if (gap.length() > 2) pull = gap.normalize().scale(Math.min(0.6, gap.length() - 2));
-                        Vec3 from = z.owner.position().add(0, 1, 0), to = t.position().add(0, 1, 0);
-                        if (z.age % 2 == 0)
-                            for (int i = 0; i <= 20; i++) dust(z.level, from.lerp(to, i / 20.0), i % 2 == 0 ? e.color : e.color2);
-                    }
-                    t.setDeltaMovement(pull.x, e == Element.VOID ? pull.y : Math.min(0, t.getDeltaMovement().y), pull.z);
+                    t.setDeltaMovement(0, Math.min(0, t.getDeltaMovement().y), 0);
                     t.hurtMarked = true;
                     for (double y = 0; y < 2; y += 0.4) dust(z.level, t.position().add(0, y, 0), e.color);
                 }
-            } else if (z.kind.equals("ring")) {
-                if (z.owner.position().distanceTo(z.center) <= z.radius) effect(z.owner, MobEffects.STRENGTH, 1, 1);
-                if (z.age % 20 == 0)
-                    for (LivingEntity t : nearby(z.owner, 16))
-                        if (t.position().distanceTo(z.center) <= z.radius) {
-                            t.setRemainingFireTicks(60);
-                            t.hurtServer(z.level, z.level.damageSources().onFire(), 1);
-                        }
-            } else if (z.kind.startsWith("domain")) {
-                domain(z, e);
+            } else if (z.kind.equals("ring") || z.kind.equals("boost") || z.kind.startsWith("domain")) {
+                barrier(z);
+                if (z.kind.startsWith("domain")) {
+                    domain(z, e);
+                } else {
+                    if (z.kind.equals("ring") && z.owner.position().distanceTo(z.center) <= z.radius)
+                        effect(z.owner, MobEffects.STRENGTH, 1, 1);
+                }
             }
         }
+    }
+
+    private static boolean walled(Zone z) {
+        return z.kind.equals("ring") || z.kind.equals("boost") || z.kind.startsWith("domain");
+    }
+
+    private static void trap(Zone z) {
+        for (LivingEntity t : nearby(z.owner, z.radius)) {
+            z.trapped.add(t);
+            z.inside.put(t.getUUID(), t.position());
+        }
+    }
+
+    // Returns anyone who got past the wall: walking, flying, pearls or portals
+    private static void barrier(Zone z) {
+        for (LivingEntity t : z.trapped) {
+            if (!t.isAlive()) continue;
+            Vec3 at = t.position();
+            double dx = at.x - z.center.x, dz = at.z - z.center.z;
+            boolean out = t.level() != z.level || dx * dx + dz * dz > z.radius * z.radius
+                || Math.abs(at.y - z.center.y) > z.radius;
+            if (!out) { z.inside.put(t.getUUID(), at); continue; }
+            Vec3 back = z.inside.getOrDefault(t.getUUID(), z.center);
+            t.stopRiding();
+            if (t instanceof ServerPlayer sp) sp.stopFallFlying();
+            t.teleportTo(z.level, back.x, back.y, back.z, Set.of(), t.getYRot(), t.getXRot(), false);
+            t.setDeltaMovement(Vec3.ZERO);
+            t.hurtMarked = true;
+        }
+        // Destroy pearls thrown by anyone trapped
+        for (Entity pearl : z.level.getEntities((Entity) null, AABB.ofSize(z.center, z.radius * 4, z.radius * 4, z.radius * 4),
+                en -> en.getType() == EntityType.ENDER_PEARL))
+            if (pearl instanceof Projectile pr && z.trapped.contains(pr.getOwner())) pearl.discard();
+    }
+
+    // Splash of Harming II (6 hearts) that only hits the trapped enemies
+    private static void splash(Zone z) {
+        for (LivingEntity t : z.trapped) {
+            if (!t.isAlive() || t.level() != z.level) continue;
+            z.level.levelEvent(2007, t.blockPosition(), 0xA9656A);
+            t.hurtServer(z.level, z.level.damageSources().indirectMagic(z.owner, z.owner), 12);
+            if (z.kind.equals("ring") || z.kind.equals("boost")) t.setRemainingFireTicks(100);
+        }
+    }
+
+    // Tells nearby clients to draw the animated effect (ticks = 0 removes it)
+    private static void show(Zone z, int ticks) {
+        Net.Field field = new Net.Field(System.identityHashCode(z), z.kind, z.center.x, z.center.y, z.center.z, z.radius, ticks);
+        for (ServerPlayer viewer : z.level.players())
+            if (viewer.position().distanceTo(z.center) < 80) ServerPlayNetworking.send(viewer, field);
     }
 
     private static void domain(Zone z, Element e) {
         for (LivingEntity t : z.trapped) {
             if (!t.isAlive() || t.level() != z.level) continue;
-            if (t.position().distanceTo(z.center) > z.radius) t.teleportTo(z.center.x, z.center.y, z.center.z);
             if (z.age % 20 == 0) {
                 effect(t, MobEffects.SLOWNESS, 2, 1);
                 effect(t, MobEffects.WEAKNESS, 2, 0);
             }
-            if (z.age % 200 != 0) continue;
+            if (z.age % 400 != 20) continue;
             if (e == Element.VOID) {
-                t.hurtServer(z.level, z.level.damageSources().indirectMagic(z.owner, z.owner), 6);
                 effect(t, MobEffects.POISON, 5, 1);
             } else if (e == Element.ICE) {
                 t.setTicksFrozen(300);
-                t.hurtServer(z.level, z.level.damageSources().freeze(), 6);
             } else {
                 var bolt = EntityType.LIGHTNING_BOLT.create(z.level, EntitySpawnReason.TRIGGERED);
                 if (bolt != null) {
@@ -181,7 +240,6 @@ public class Abilities {
                     bolt.snapTo(t.getX(), t.getY(), t.getZ());
                     z.level.addFreshEntity(bolt);
                 }
-                t.hurtServer(z.level, z.level.damageSources().indirectMagic(z.owner, z.owner), 6);
             }
         }
     }
