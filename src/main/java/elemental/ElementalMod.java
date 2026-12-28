@@ -29,6 +29,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Unit;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.item.enchantment.Enchantments;
 
 public class ElementalMod implements ModInitializer {
@@ -70,6 +72,16 @@ public class ElementalMod implements ModInitializer {
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(Abilities::tick);
+        ServerTickEvents.END_SERVER_TICK.register(Freeze::tick);
+        Freeze.register();
+        // Every hit from an Ice user slows the victim for 2 seconds
+        ServerLivingEntityEvents.AFTER_DAMAGE.register((victim, source, base, taken, blocked) -> {
+            if (!blocked && source.getEntity() instanceof ServerPlayer attacker && attacker != victim) {
+                Data d = attacker.getAttached(DATA);
+                if (d != null && d.type() == Element.ICE)
+                    victim.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 40, 0));
+            }
+        });
 
         CommandRegistrationCallback.EVENT.register((dispatcher, access, env) -> dispatcher.register(
             Commands.literal("element").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))

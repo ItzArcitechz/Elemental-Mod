@@ -2,7 +2,7 @@ package elemental;
 
 public enum Element {
     VOID("Void Scythe", "void_scythe", 0xA020F0, 0x202020, 3),
-    FLAME("Blazing Katana", "blazing_katana", 0xFFE000, 0xFF7000, 4),
+    FLAME("Blazing Piercer", "blazing_katana", 0xFFE000, 0xFF7000, 4),
     ICE("Frost Fang", "frost_fang", 0xBFF4FF, 0x3A8DFF, 3),
     LIGHT("Dawn Blade", "dawn_blade", 0xFFFFFF, 0xFFD866, 3);
 

@@ -37,7 +37,7 @@ public class Abilities {
 
     static void click(ServerPlayer p, boolean left) {
         ElementalMod.Data d = p.getAttached(ElementalMod.DATA);
-        if (d == null || p.isSpectator() || !ElementalMod.isWeapon(p.getMainHandItem())) return;
+        if (d == null || p.isSpectator() || Freeze.isFrozen(p.getUUID()) || !ElementalMod.isWeapon(p.getMainHandItem())) return;
         Element e = d.type();
         int lvl = d.level();
         boolean sneak = p.isShiftKeyDown();
@@ -60,7 +60,7 @@ public class Abilities {
     }
 
     private static void basic(ServerPlayer p, Element e) {
-        LivingEntity t = target(p, e == Element.VOID ? 512 : 20);
+        LivingEntity t = target(p, e == Element.VOID || e == Element.FLAME ? 512 : 20);
         if (e == Element.LIGHT) {
             if (!ready(p, "basic", 45)) return;
             p.heal(8);
@@ -89,7 +89,8 @@ public class Abilities {
             }
             t.hurtMarked = true;
         } else if (e == Element.FLAME) {
-            t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 7);
+            // 3.5 hearts, plus 6.5 more inside your own Fire Wall or Inferno
+            t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), inOwnFire(p, t) ? 20 : 7);
             t.setRemainingFireTicks(100);
         } else {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 4);
@@ -107,6 +108,11 @@ public class Abilities {
                 effect(t, MobEffects.BLINDNESS, 40, 0);
                 blind.trapped.add(t);
             }
+            burst(p, e);
+            return;
+        }
+        if (e == Element.ICE) {
+            for (LivingEntity t : nearby(p, 8)) Freeze.add(t, 10);
             burst(p, e);
             return;
         }
@@ -186,6 +192,16 @@ public class Abilities {
         }
     }
 
+    private static boolean inOwnFire(ServerPlayer p, LivingEntity t) {
+        for (Zone z : ZONES) {
+            if (z.owner != p || z.level != t.level()) continue;
+            if (!z.kind.equals("ring") && !z.kind.equals("boost")) continue;
+            double dx = t.getX() - z.center.x, dz = t.getZ() - z.center.z;
+            if (dx * dx + dz * dz <= z.radius * z.radius && Math.abs(t.getY() - z.center.y) <= z.radius) return true;
+        }
+        return false;
+    }
+
     private static boolean walled(Zone z) {
         return z.kind.equals("ring") || z.kind.equals("boost") || z.kind.startsWith("domain");
     }
@@ -248,6 +264,11 @@ public class Abilities {
             if (z.age % 20 == 0) {
                 effect(t, MobEffects.SLOWNESS, 2, 1);
                 effect(t, MobEffects.WEAKNESS, 2, 0);
+            }
+            if (e == Element.ICE && z.age % 40 == 0) {
+                // Freezing damage: 1 heart every 2 seconds
+                t.setTicksFrozen(200);
+                t.hurtServer(z.level, z.level.damageSources().freeze(), 2);
             }
             if (z.age % 400 != 20) continue;
             if (e == Element.VOID) {
@@ -336,7 +357,13 @@ public class Abilities {
 
     private static void beam(ServerPlayer p, LivingEntity t, Element e) {
         Vec3 from = p.getEyePosition().add(0, -0.3, 0), to = t.getBoundingBox().getCenter();
-        for (int i = 1; i <= 40; i++) dust(p.level(), from.lerp(to, i / 40.0), i % 2 == 0 ? e.color : e.color2);
+        // One dot every half block, sent even when far from the viewer
+        int dots = (int) Math.max(40, Math.min(400, from.distanceTo(to) * 2));
+        for (int i = 1; i <= dots; i++) {
+            Vec3 at = from.lerp(to, i / (double) dots);
+            p.level().sendParticles(new DustParticleOptions(i % 2 == 0 ? e.color : e.color2, 1.5f),
+                true, true, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+        }
     }
 
     private static void burst(ServerPlayer p, Element e) {
