@@ -76,7 +76,7 @@ public class Abilities {
             return;
         }
         if (t == null) { tell(p, "No target"); return; }
-        if (!ready(p, "basic", e == Element.VOID ? 20 : 60)) return;
+        if (!ready(p, "basic", e == Element.VOID || e == Element.FLAME ? 20 : 60)) return;
         beam(p, t, e);
         if (e == Element.VOID) {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 5);
