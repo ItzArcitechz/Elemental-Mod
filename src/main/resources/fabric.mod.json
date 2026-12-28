@@ -1,3 +1,3 @@
-{"schemaVersion":1,"id":"elemental","version":"0.12.0","name":"Elemental Mod","environment":"*",
+{"schemaVersion":1,"id":"elemental","version":"0.13.0","name":"Elemental Mod","environment":"*",
 "entrypoints":{"main":["elemental.ElementalMod"],"client":["elemental.ElementalClient"]},
 "depends":{"minecraft":"1.21.11","fabricloader":">=0.18.1","fabric-api":"*","java":">=21"}}
