@@ -5,6 +5,10 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -24,6 +28,9 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.phys.Vec3;
 
 public class Abilities {
+    private static final ResourceKey<DamageType> PIERCE =
+        ResourceKey.create(Registries.DAMAGE_TYPE, ElementalMod.id("pierce"));
+
     // A lasting effect in the world: domain, fire ring, chains or boost
     private static class Zone {
         String kind; ServerPlayer owner; ServerLevel level; Vec3 center; double radius; int age, life;
@@ -89,8 +96,13 @@ public class Abilities {
             }
             t.hurtMarked = true;
         } else if (e == Element.FLAME) {
-            // 3.5 hearts, plus 6.5 more inside your own Fire Wall or Inferno
-            t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), inOwnFire(p, t) ? 20 : 7);
+            // Inside your own Fire Wall or Inferno: 10 hearts that armor cannot reduce. Outside: 3.5 hearts
+            if (inOwnFire(p, t)) {
+                var type = p.level().registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(PIERCE);
+                t.hurtServer(p.level(), new DamageSource(type, p), 20);
+            } else {
+                t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 7);
+            }
             t.setRemainingFireTicks(100);
         } else {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 4);
