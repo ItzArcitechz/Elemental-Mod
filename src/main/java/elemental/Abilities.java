@@ -67,7 +67,7 @@ public class Abilities {
     }
 
     private static void basic(ServerPlayer p, Element e) {
-        LivingEntity t = target(p, e == Element.VOID || e == Element.FLAME ? 512 : 20);
+        LivingEntity t = target(p, e == Element.VOID || e == Element.FLAME ? 512 : 20, e == Element.FLAME);
         if (e == Element.LIGHT) {
             if (!ready(p, "basic", 45)) return;
             p.heal(8);
@@ -96,13 +96,9 @@ public class Abilities {
             }
             t.hurtMarked = true;
         } else if (e == Element.FLAME) {
-            // Inside your own Fire Wall or Inferno: 10 hearts that armor cannot reduce. Outside: 3.5 hearts
-            if (inOwnFire(p, t)) {
-                var type = p.level().registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(PIERCE);
-                t.hurtServer(p.level(), new DamageSource(type, p), 20);
-            } else {
-                t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 7);
-            }
+            // Through armor: 10 hearts inside your own Fire Wall or Inferno, 6.5 hearts outside
+            var type = p.level().registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(PIERCE);
+            t.hurtServer(p.level(), new DamageSource(type, p), inOwnFire(p, t) ? 20 : 13);
             t.setRemainingFireTicks(100);
         } else {
             t.hurtServer(p.level(), p.damageSources().indirectMagic(p, p), 4);
@@ -351,11 +347,11 @@ public class Abilities {
             t -> t != p && t.isAlive() && !t.isSpectator() && !p.isAlliedTo(t) && p.distanceTo(t) <= r);
     }
 
-    private static LivingEntity target(ServerPlayer p, double range) {
+    private static LivingEntity target(ServerPlayer p, double range, boolean throughWalls) {
         Vec3 eye = p.getEyePosition(), look = p.getLookAngle();
         return nearby(p, range).stream()
-            .filter(t -> t.getBoundingBox().inflate(0.5).clip(eye, eye.add(look.scale(range))).isPresent() && p.level().clip(new ClipContext(eye, t.getBoundingBox().getCenter(),
-                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS)
+            .filter(t -> t.getBoundingBox().inflate(0.5).clip(eye, eye.add(look.scale(range))).isPresent() && (throughWalls || p.level().clip(new ClipContext(eye, t.getBoundingBox().getCenter(),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p)).getType() == HitResult.Type.MISS))
             .min(Comparator.comparingDouble(p::distanceTo)).orElse(null);
     }
 
